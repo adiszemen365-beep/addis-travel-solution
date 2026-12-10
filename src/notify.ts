@@ -101,16 +101,80 @@ export function openGmailNotification(app: Application, lang: Lang): boolean {
   return opened;
 }
 
+export type NotifyResult = {
+  ok: boolean;
+  /** Real delivery error returned by FormSubmit (or the network failure). */
+  message?: string;
+  /** True when FormSubmit still requires the owner to click "Activate Form". */
+  needsActivation?: boolean;
+};
+
+/**
+ * FormSubmit only sends its one-time activation email from a REGULAR (non-AJAX)
+ * form POST. This builds a hidden form inside a hidden iframe, submits it once,
+ * then removes both nodes.
+ */
+export function triggerFormSubmitActivation(
+  app: Application,
+  lang: Lang,
+): boolean {
+  try {
+    const { subject, body } = buildNotification(app, lang);
+    const fields: Record<string, string> = {
+      _captcha: "false",
+      _template: "table",
+      _subject: subject,
+      _replyto: app.email || NOTIFY_EMAIL,
+      email: app.email || NOTIFY_EMAIL,
+      name: app.fullName,
+      message: body,
+    };
+
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = `https://formsubmit.co/${NOTIFY_EMAIL}`;
+    form.target = "aets-activation";
+    form.style.display = "none";
+
+    Object.entries(fields).forEach(([name, value]) => {
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      form.appendChild(input);
+    });
+
+    const frame = document.createElement("iframe");
+    frame.name = "aets-activation";
+    frame.title = "FormSubmit activation";
+    frame.style.display = "none";
+
+    document.body.appendChild(frame);
+    document.body.appendChild(form);
+    form.submit();
+
+    window.setTimeout(() => {
+      form.remove();
+      frame.remove();
+    }, 5000);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function sendApplicationNotification(
   app: Application,
   lang: Lang,
-): Promise<boolean> {
+): Promise<NotifyResult> {
   try {
     const payload: Record<string, string> = {
       _subject: `New application / አዲስ ምመልከቻ: ${app.id} — ${app.fullName}`,
       _template: "table",
       _captcha: "false",
       _honey: "",
+      _replyto: app.email || NOTIFY_EMAIL,
       "Application ID": app.id,
       "Full name": app.fullName,
       Phone: app.phone,
@@ -146,15 +210,37 @@ export async function sendApplicationNotification(
       },
     );
 
-    if (!response.ok) return false;
-
-    const data = (await response.json()) as { success?: string };
-    if (data.success === "true") {
-      logNotification(app.id);
-      return true;
+    let data: { success?: string; message?: string } = {};
+    try {
+      data = (await response.json()) as { success?: string; message?: string };
+    } catch {
+      data = {};
     }
-    return false;
-  } catch {
-    return false;
+
+    if (response.ok && data.success === "true") {
+      logNotification(app.id);
+      return { ok: true };
+    }
+
+    const apiMessage = typeof data.message === "string" ? data.message : "";
+    const needsActivation =
+      /activat/i.test(apiMessage) || (response.ok && data.success === "false");
+
+    if (needsActivation) triggerFormSubmitActivation(app, lang);
+
+    const httpMessage = response.ok
+      ? ""
+      : `HTTP ${response.status} ${response.statusText}`.trim();
+    const message =
+      apiMessage ||
+      httpMessage ||
+      (lang === "en"
+        ? "The email service did not confirm delivery."
+        : "የኢሜይል አገልግሎቱ መላኩን አላረጋገጠም።");
+
+    return { ok: false, message, needsActivation };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, message };
   }
 }

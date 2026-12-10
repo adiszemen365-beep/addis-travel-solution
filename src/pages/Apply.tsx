@@ -34,6 +34,8 @@ export default function Apply() {
   const [submitted, setSubmitted] = useState<Application | null>(null);
   const [busy, setBusy] = useState(false);
   const [notifyError, setNotifyError] = useState(false);
+  const [notifyMessage, setNotifyMessage] = useState<string | null>(null);
+  const [needsActivation, setNeedsActivation] = useState(false);
   const [lastApp, setLastApp] = useState<Application | null>(null);
   const [honey, setHoney] = useState("");
 
@@ -170,12 +172,16 @@ export default function Apply() {
       };
       saveApplication(application);
       setLastApp(application);
-      const sent = await doSend(application);
-      if (sent) {
+      const result = await doSend(application);
+      if (result.ok) {
         localStorage.setItem(COOLDOWN_KEY, String(Date.now()));
+        setNotifyMessage(null);
+        setNeedsActivation(false);
         setSubmitted(application);
       } else {
-        toast.error(t("apply.notifyFailed"));
+        setNotifyMessage(result.message ?? null);
+        setNeedsActivation(Boolean(result.needsActivation));
+        toast.error(result.message || t("apply.notifyFailed"));
         setNotifyError(true);
       }
     } finally {
@@ -186,13 +192,17 @@ export default function Apply() {
   const retryNotify = async () => {
     if (!lastApp) return;
     setBusy(true);
-    const sent = await doSend(lastApp);
-    if (sent) {
+    const result = await doSend(lastApp);
+    if (result.ok) {
       localStorage.setItem(COOLDOWN_KEY, String(Date.now()));
       setNotifyError(false);
+      setNotifyMessage(null);
+      setNeedsActivation(false);
       setSubmitted(lastApp);
     } else {
-      toast.error(t("apply.notifyFailed"));
+      setNotifyMessage(result.message ?? null);
+      setNeedsActivation(Boolean(result.needsActivation));
+      toast.error(result.message || t("apply.notifyFailed"));
     }
     setBusy(false);
   };
@@ -482,6 +492,22 @@ export default function Apply() {
               <div className="w-full mb-4 rounded-xl border border-[#C8102E]/30 bg-[#C8102E]/5 p-4">
                 <p className="text-[14px] font-bold text-[#C8102E]">{t("apply.notifyFailed")}</p>
                 <p className="mt-1 text-[14px] text-[#16232E]/70">{t("apply.notifyFailedBody")}</p>
+                {notifyMessage ? (
+                  <p className="mt-2 text-[13px] text-[#16232E]/60">
+                    <span className="font-bold text-[#16232E]/70">
+                      {t("apply.notifyErrorDetail")}
+                    </span>{" "}
+                    <span className="font-mono break-words">{notifyMessage}</span>
+                  </p>
+                ) : null}
+                {needsActivation ? (
+                  <p className="mt-2 rounded-lg border border-[#2B7BB9]/25 bg-[#2B7BB9]/5 px-3 py-2 text-[13px] text-[#16232E]/80">
+                    {t("apply.activationHint").replace(
+                      "{email}",
+                      NOTIFY_EMAIL,
+                    )}
+                  </p>
+                ) : null}
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
