@@ -34,6 +34,7 @@ export interface Application {
   id: string;
   fullName: string;
   phone: string;
+  email?: string;
   passportNo: string;
   address: string;
   country: string;

@@ -1,3 +1,4 @@
+// main.tsx — app entry, BrowserRouter wraps App for all route hooks
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";

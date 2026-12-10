@@ -15,7 +15,7 @@ import DocumentUpload from "../components/DocumentUpload";
 import PersonalFields, { EMPTY_FORM, type FormState } from "../components/PersonalFields";
 import SignaturePad from "../components/SignaturePad";
 import { BRAND, NOTIFY_EMAIL } from "../constants";
-import { mailtoUrl, openGmailNotification } from "../notify";
+import { mailtoUrl, openGmailNotification, sendApplicationNotification } from "../notify";
 import { useT } from "../i18n";
 import { generateApplicationId, saveApplication } from "../store";
 import type { Application, EnglishLevel, StoredFile } from "../types";
@@ -33,6 +33,9 @@ export default function Apply() {
   const [passkeyId, setPasskeyId] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<Application | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notifyError, setNotifyError] = useState(false);
+  const [lastApp, setLastApp] = useState<Application | null>(null);
+  const [honey, setHoney] = useState("");
 
   const update = (key: keyof FormState, value: string) =>
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -42,6 +45,7 @@ export default function Apply() {
       const missing = [
         form.fullName,
         form.phone,
+        form.email,
         form.passportNo,
         form.address,
         form.country,
@@ -52,6 +56,19 @@ export default function Apply() {
       ].some((value) => String(value).trim() === "");
       if (missing) {
         toast.error(t("apply.requiredError"));
+        return false;
+      }
+      const phoneDigits = form.phone.replace(/\D/g, "");
+      if (!/^(\+?251|0)?9\d{8}$/.test(phoneDigits)) {
+        toast.error(t("apply.phoneInvalid"));
+        return false;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+        toast.error(t("apply.emailInvalid"));
+        return false;
+      }
+      if (!/^[A-Z]{1,2}\d{6,8}$/i.test(form.passportNo.trim())) {
+        toast.error(t("apply.passportInvalid"));
         return false;
       }
     }
@@ -112,13 +129,28 @@ export default function Apply() {
     }
   };
 
-  const submit = () => {
+  const COOLDOWN_KEY = "aets_last_submit_v1";
+  const COOLDOWN_MS = 60_000;
+
+  const doSend = async (app: Application) => {
+    return sendApplicationNotification(app, lang);
+  };
+
+  const submit = async () => {
+    if (honey) return;
+    const last = localStorage.getItem(COOLDOWN_KEY);
+    if (last && Date.now() - Number(last) < COOLDOWN_MS) {
+      toast.error(t("apply.tooFast"));
+      return;
+    }
     setBusy(true);
+    setNotifyError(false);
     try {
       const application: Application = {
         id: generateApplicationId(),
         fullName: form.fullName.trim(),
         phone: form.phone.trim(),
+        email: form.email.trim(),
         passportNo: form.passportNo.trim().toUpperCase(),
         address: form.address.trim(),
         country: form.country,
@@ -136,14 +168,33 @@ export default function Apply() {
           { status: "registered", at: new Date().toISOString() },
         ],
       };
-      if (saveApplication(application)) {
+      saveApplication(application);
+      setLastApp(application);
+      const sent = await doSend(application);
+      if (sent) {
+        localStorage.setItem(COOLDOWN_KEY, String(Date.now()));
         setSubmitted(application);
-        const opened = openGmailNotification(application, lang);
-        if (!opened) toast.error(t("apply.notifyBlocked"));
+      } else {
+        toast.error(t("apply.notifyFailed"));
+        setNotifyError(true);
       }
     } finally {
       setBusy(false);
     }
+  };
+
+  const retryNotify = async () => {
+    if (!lastApp) return;
+    setBusy(true);
+    const sent = await doSend(lastApp);
+    if (sent) {
+      localStorage.setItem(COOLDOWN_KEY, String(Date.now()));
+      setNotifyError(false);
+      setSubmitted(lastApp);
+    } else {
+      toast.error(t("apply.notifyFailed"));
+    }
+    setBusy(false);
   };
 
   const reset = () => {
@@ -159,6 +210,7 @@ export default function Apply() {
   const reviewRows: Array<[string, string]> = [
     [t("apply.fullName"), form.fullName],
     [t("apply.phone"), form.phone],
+    [t("apply.email"), form.email],
     [t("apply.passportNo"), form.passportNo.toUpperCase()],
     [t("apply.address"), form.address],
     [t("apply.country"), form.country],
@@ -207,14 +259,15 @@ export default function Apply() {
                 {t("common.copy")}
               </button>
             </div>
-            <div className="mt-6 rounded-xl border border-[#2B7BB9]/30 bg-[#EEF5FB]/70 p-5 text-left">
-              <p className="flex items-center gap-2 text-[15px] font-bold text-[#16232E]">
-                <EnvelopeSimple size={18} weight="bold" className="text-[#2B7BB9]" />
-                {t("apply.notifyBtn")}
+            <div className="mt-6 rounded-xl border border-emerald-200 bg-emerald-50/70 p-5 text-left">
+              <p className="flex items-center gap-2 text-[15px] font-bold text-emerald-800">
+                <CheckCircle size={18} weight="bold" className="text-emerald-600" />
+                {t("apply.autoNotified")}
               </p>
               <p className="mt-1.5 text-[14px] leading-relaxed text-[#16232E]/70">
                 {t("apply.notifyNote")}
               </p>
+              <p className="mt-3 text-[13px] font-bold text-[#16232E]/60">{t("apply.notifyManual")}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -224,18 +277,17 @@ export default function Apply() {
                     toast.error(t("apply.notifyBlocked"));
                   }
                 }}
-                className="mt-3 inline-flex items-center gap-2 rounded-full bg-[#2B7BB9] px-5 py-2.5 text-[14px] font-bold text-white transition-colors hover:bg-[#1f5f93]"
+                className="mt-2 inline-flex items-center gap-2 rounded-full border border-[#2B7BB9]/30 px-4 py-2 text-[13px] font-bold text-[#2B7BB9] transition-colors hover:bg-[#2B7BB9]/10"
               >
-                <EnvelopeSimple size={16} weight="bold" />
+                <EnvelopeSimple size={15} weight="bold" />
                 {t("apply.notifyBtn")}
               </button>
               <a
                 href={mailtoUrl(submitted, lang)}
-                className="mt-3 inline-block text-[13px] font-bold text-[#2B7BB9] hover:underline"
+                className="mt-2 ml-3 inline-block text-[13px] font-bold text-[#2B7BB9] hover:underline"
               >
                 {t("apply.notifyMailto")}
               </a>
-              <p className="mt-2 text-[13px] text-[#16232E]/55">{NOTIFY_EMAIL}</p>
             </div>
             <div className="mt-6 flex flex-wrap justify-center gap-3">
               <Link
@@ -314,10 +366,11 @@ export default function Apply() {
           className="mt-6 rounded-2xl border border-[#16232E]/10 bg-white p-5 shadow-[0_1px_2px_rgba(22,35,46,0.06)] sm:p-7"
           onSubmit={(event) => {
             event.preventDefault();
-            if (step === 3) submit();
+            if (step === 3) void submit();
             else goNext();
           }}
         >
+          <input type="text" name="_honey" tabIndex={-1} autoComplete="off" className="hidden" value={honey} onChange={(e) => setHoney(e.target.value)} aria-hidden="true" />
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={step}
@@ -425,6 +478,49 @@ export default function Apply() {
           </AnimatePresence>
 
           <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-[#16232E]/10 pt-5">
+            {notifyError ? (
+              <div className="w-full mb-4 rounded-xl border border-[#C8102E]/30 bg-[#C8102E]/5 p-4">
+                <p className="text-[14px] font-bold text-[#C8102E]">{t("apply.notifyFailed")}</p>
+                <p className="mt-1 text-[14px] text-[#16232E]/70">{t("apply.notifyFailedBody")}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void retryNotify()}
+                    disabled={busy}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#C8102E] px-4 py-2 text-[13px] font-bold text-white transition-colors hover:bg-[#a80d26] disabled:opacity-60"
+                  >
+                    <PaperPlaneTilt size={14} weight="bold" />
+                    {t("apply.retryBtn")}
+                  </button>
+                  {lastApp ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (openGmailNotification(lastApp, lang)) {
+                            setNotifyError(false);
+                            setSubmitted(lastApp);
+                          } else {
+                            toast.error(t("apply.notifyBlocked"));
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#2B7BB9]/30 px-4 py-2 text-[13px] font-bold text-[#2B7BB9] transition-colors hover:bg-[#2B7BB9]/10"
+                      >
+                        <EnvelopeSimple size={14} weight="bold" />
+                        {t("apply.notifyBtn")}
+                      </button>
+                      <a
+                        href={mailtoUrl(lastApp, lang)}
+                        onClick={() => { setNotifyError(false); setSubmitted(lastApp); }}
+                        className="inline-flex items-center rounded-full px-3 py-2 text-[13px] font-bold text-[#2B7BB9] hover:underline"
+                      >
+                        {t("apply.notifyMailto")}
+                      </a>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
             <button
               type="button"
               onClick={() => setStep((prev) => Math.max(0, prev - 1))}
@@ -449,7 +545,7 @@ export default function Apply() {
                 className="inline-flex items-center gap-2 rounded-full bg-[#C8102E] px-6 py-3 text-[15px] font-bold text-white transition-colors hover:bg-[#a80d26] disabled:opacity-60"
               >
                 <PaperPlaneTilt size={16} weight="bold" />
-                {t("apply.submitBtn")}
+                {notifyError ? t("apply.retryBtn") : t("apply.submitBtn")}
               </button>
             )}
           </div>

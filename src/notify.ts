@@ -37,6 +37,11 @@ export function getNotificationLog(): NotifyLog {
   return readLog();
 }
 
+function maskPassport(pass: string): string {
+  if (pass.length <= 4) return pass;
+  return pass.slice(0, 2) + "••••" + pass.slice(-2);
+}
+
 export function buildNotification(
   app: Application,
   lang: Lang,
@@ -50,7 +55,8 @@ export function buildNotification(
     `ID: ${app.id}`,
     `Full name / የሠሊም ሰምር: ${app.fullName}`,
     `Phone / ይምህን: ${app.phone}`,
-    `Passport no / ምስትግሌም አቅድሑ: ${app.passportNo}`,
+    `Email / ኢሜይል: ${app.email || "—"}`,
+    `Passport no (masked) / ምስትግሌም: ${maskPassport(app.passportNo)}`,
     `Address / ሐውየባ: ${app.address}`,
     `Destination country / ይምላክም አረቢያ: ${app.country}`,
     `Job sector / ሥራ ኩምካ: ${app.jobSector}`,
@@ -61,6 +67,10 @@ export function buildNotification(
     `Signature / ፊርማ: ${app.signature ? yes : no}`,
     `Passkey / ምከታተያ: ${app.passkeyId ? yes : no}`,
     `Submitted / ምመልከቻ አስገባ ምትጋ: ${new Date(app.createdAt).toLocaleString(lang === "en" ? "en-US" : "am-ET")}`,
+    "",
+    lang === "en"
+      ? "Note: Uploaded documents remain on the applicant's device. Review via admin dashboard."
+      : "ከሳት ሰነዶቹ የማመልከትን አይህምሀ አይህድ ይምላክ ተመደርኛ። ይአስተዳዳሪ ክፍል ይመልከት።",
   ];
 
   return { subject, body: lines.join("\n") };
@@ -89,4 +99,62 @@ export function openGmailNotification(app: Application, lang: Lang): boolean {
   const opened = Boolean(win);
   if (opened) logNotification(app.id);
   return opened;
+}
+
+export async function sendApplicationNotification(
+  app: Application,
+  lang: Lang,
+): Promise<boolean> {
+  try {
+    const payload: Record<string, string> = {
+      _subject: `New application / አዲስ ምመልከቻ: ${app.id} — ${app.fullName}`,
+      _template: "table",
+      _captcha: "false",
+      _honey: "",
+      "Application ID": app.id,
+      "Full name": app.fullName,
+      Phone: app.phone,
+      Email: app.email || "—",
+      "Job category": app.jobSector,
+      "Destination country": app.country,
+      "Submitted at": new Date(app.createdAt).toLocaleString(
+        lang === "en" ? "en-US" : "am-ET",
+      ),
+      "Passport (masked)": maskPassport(app.passportNo),
+      Education: app.education,
+      "Experience (years)": String(app.experienceYears),
+      "English level": app.englishLevel,
+      "Documents uploaded": String(app.documents.length),
+      Signature: app.signature ? "Yes" : "No",
+      Passkey: app.passkeyId ? "Yes" : "No",
+      Note:
+        lang === "en"
+          ? "Documents remain on the applicant's device. Review via admin dashboard."
+          : "ከሳት ሰነዶቹ የማመልከትን አይህምሀ አይህድ ይምላክ ተመደርኛ።",
+    };
+
+    const response = await fetch(
+      `https://formsubmit.co/ajax/${NOTIFY_EMAIL}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15000),
+      },
+    );
+
+    if (!response.ok) return false;
+
+    const data = (await response.json()) as { success?: string };
+    if (data.success === "true") {
+      logNotification(app.id);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }

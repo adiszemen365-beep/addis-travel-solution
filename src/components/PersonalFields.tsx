@@ -9,6 +9,7 @@ export const LABEL = "block text-[15px] font-bold text-[#16232E]";
 export interface FormState {
   fullName: string;
   phone: string;
+  email: string;
   passportNo: string;
   address: string;
   country: string;
@@ -21,6 +22,7 @@ export interface FormState {
 export const EMPTY_FORM: FormState = {
   fullName: "",
   phone: "",
+  email: "",
   passportNo: "",
   address: "",
   country: "",
@@ -80,6 +82,21 @@ export default function PersonalFields({ form, onChange }: PersonalFieldsProps) 
           onChange={(event) => onChange("phone", event.target.value)}
           autoComplete="tel"
           placeholder="+251 9__ ___ ___"
+          required
+        />
+      </div>
+      <div>
+        <label className={LABEL} htmlFor="email">
+          {t("apply.email")}
+        </label>
+        <input
+          id="email"
+          type="email"
+          className={`${INPUT} font-latin mt-2`}
+          value={form.email}
+          onChange={(event) => onChange("email", event.target.value)}
+          autoComplete="email"
+          placeholder="name@example.com"
           required
         />
       </div>

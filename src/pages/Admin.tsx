@@ -11,7 +11,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { ADMIN_PASSWORD, ADMIN_SESSION_KEY } from "../constants";
-import { getNotificationLog, openGmailNotification } from "../notify";
+import { getNotificationLog, openGmailNotification, sendApplicationNotification } from "../notify";
 import { useT } from "../i18n";
 import {
   addJob,
@@ -218,7 +218,7 @@ export default function Admin() {
                         {app.fullName}
                       </p>
                       <p className="font-latin text-[13px] text-[#16232E]/60">
-                        {app.id} · {app.passportNo} · {app.phone}
+                        {app.id} · {app.passportNo} · {app.phone}{app.email ? ` · ${app.email}` : ""}
                       </p>
                     </div>
                     <span
@@ -366,12 +366,14 @@ export default function Admin() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (openGmailNotification(openApp, lang)) {
-                        setNotifyLog(getNotificationLog());
-                        toast.success(t("admin.notified"));
-                      } else {
-                        toast.error(t("apply.notifyBlocked"));
-                      }
+                      void sendApplicationNotification(openApp, lang).then((sent) => {
+                        if (sent) {
+                          setNotifyLog(getNotificationLog());
+                          toast.success(t("admin.notified"));
+                        } else {
+                          toast.error(t("apply.notifyFailed"));
+                        }
+                      });
                     }}
                     className="inline-flex items-center gap-2 rounded-lg bg-[#2B7BB9] px-4 py-2 text-[14px] font-bold text-white transition-colors hover:bg-[#1f5f93]"
                   >
